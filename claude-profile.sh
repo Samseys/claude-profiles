@@ -38,11 +38,18 @@ hue_of() {
   esac
 }
 
+# Where the app lives: /usr/bin/claude-desktop is a symlink into it, or a wrapper script.
+app_dir() {
+  local d=/usr/lib/claude-desktop
+  [[ -f "$d/resources/app.asar" ]] || d="$(dirname "$(readlink -f "$(claude_bin)")")"
+  echo "$d"
+}
+
 # A private copy of the app whose desktop name is the profile's, so it gets its own
 # taskbar button. Only the main binary and app.asar are copied; the rest is linked.
 build_app() {   # name
   local src out tmp f stamp id
-  src="$(dirname "$(readlink -f "$(claude_bin)")")"
+  src="$(app_dir)"
   [[ -f "$src/resources/app.asar" ]] || return 1
   id="$(app_id "$1")"
   out="$ROOT/$1/app"
@@ -68,6 +75,11 @@ if data.count(old) != 1 or len(new) > len(old):
     sys.exit("app.asar does not look as expected")
 open(dst, "wb").write(data.replace(old, new.ljust(len(old))))
 PY
+  # If the installed command is a wrapper script (display flags), keep a copy that starts this app.
+  f="$(claude_bin)"
+  if [[ "$(head -c 2 "$f")" == '#!' ]] && grep -q "$src/claude-desktop" "$f"; then
+    sed "s|$src/claude-desktop|$out/claude-desktop|g" "$f" > "$tmp/launch" && chmod +x "$tmp/launch" || return 1
+  fi
   echo "$stamp" > "$tmp/.stamp"
   rm -rf "$out" && mv "$tmp" "$out"
 }
@@ -136,7 +148,9 @@ cmd_launch() {
   [[ -d "$ROOT/$name" ]] || die "No profile '$name'."
   bin="$(claude_bin)"
   running "$name" || build_app "$name" || echo "Warning: no app copy; using the installed app." >&2   # never rebuild under a running app
-  [[ -x "$ROOT/$name/app/claude-desktop" ]] && bin="$ROOT/$name/app/claude-desktop"
+  if [[ -x "$ROOT/$name/app/launch" ]]; then bin="$ROOT/$name/app/launch"
+  elif [[ -x "$ROOT/$name/app/claude-desktop" ]]; then bin="$ROOT/$name/app/claude-desktop"
+  fi
   exec "$bin" --user-data-dir="$(data_dir "$name")" ${2:+"$2"}
 }
 
